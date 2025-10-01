@@ -218,29 +218,33 @@ int tls_setMyCert (tlsconf_t* conf, const char* cert, int certlen, const char* k
         mbedtls_pk_init(mykey);
     }
     int ret;
+
+#if MBEDTLS_VERSION_NUMBER >= 0x03000000 /* mbedtls 3.0.0 */
+    // let mbedtls figure out which format the key file has
+    ret = mbedtls_pk_parse_keyfile(mykey, key, pwd, mbedtls_ctr_drbg_random, assertDBRG());
+#else
     u1_t* keyb = (u1_t*)key;
     int keyl = keylen;
     if( keylen <= 0 ) {
         dbuf_t dbuf = sys_readFile(key);
         if( dbuf.buf == NULL ) {
             LOG(MOD_AIO|ERROR, "Failed Reading keyfile '%s", key);
+            rt_free(keyb);
             goto errexit;
         }
         keyb = (u1_t*)dbuf.buf;
         keyl = dbuf.bufsize+1;
     }
-    ret = mbedtls_pk_parse_key(mykey, keyb, keyl, (const u1_t*)pwd, pwd?strlen(pwd):0
-#if MBEDTLS_VERSION_NUMBER >= 0x03000000 /* mbedtls 3.0.0 */
-                               , mbedtls_ctr_drbg_random, assertDBRG()
-#endif
-                              );
-    if( ret != 0 ) {
-        log_mbedError(ERROR, ret, "Parsing key");
-        goto errexit;
-    }
+    ret = mbedtls_pk_parse_key(mykey, keyb, keyl, (const u1_t*)pwd, pwd?strlen(pwd):0);
     if( keylen <= 0 ) {
         rt_free(keyb);
         keyb = NULL;
+    }
+#endif
+
+    if( ret != 0 ) {
+        log_mbedError(ERROR, ret, "Parsing key");
+        goto errexit;
     }
     if( !_readCAs(&conf->mycert, cert, certlen, "my cert") )
         goto errexit;
@@ -252,8 +256,6 @@ int tls_setMyCert (tlsconf_t* conf, const char* cert, int certlen, const char* k
     }
     return 1;
 errexit:
-    if( keylen <= 0 )
-        rt_free(keyb);
     mbedtls_pk_free(mykey);
     rt_free(mykey);
     return 0;
